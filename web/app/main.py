@@ -2,6 +2,7 @@ import logging
 import os
 import re
 import time
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -256,7 +257,8 @@ def signed_out(request: Request):
     )
 @app.get("/sign-in", response_class=HTMLResponse)
 def sign_in():
-    response = RedirectResponse(url="/courses", status_code=303)
+    # The ALB has already signed the user in; send them to their home page.
+    response = RedirectResponse(url="/my-trainings", status_code=303)
     return response
 
 @app.post("/logout")
@@ -282,6 +284,35 @@ def index(request: Request):
         request=request,
         name="landing.html",
         context={"categories": CATEGORIES},
+    )
+
+
+TRAINING_TABS = ("assigned", "overdue", "completed")
+
+
+@app.get("/my-trainings", response_class=HTMLResponse)
+def my_trainings(request: Request, tab: str = "assigned", user: dict = Depends(current_user)):
+    """The signed-in home page: the learner's Assigned, Overdue and Completed trainings.
+
+    Until the API can read enrollments from Aurora (roadmap step 19), every tab
+    is empty and shows its empty state. Step 19 replaces EMPTY with an API call
+    (GET /me/enrollments, identity forwarded like the other calls) and sorts the
+    results into the three tabs.
+    """
+    if tab not in TRAINING_TABS:
+        tab = "assigned"
+    trainings = {"assigned": [], "overdue": [], "completed": []}
+    return templates.TemplateResponse(
+        request=request,
+        name="my_trainings.html",
+        context={
+            "user": user,
+            "categories": CATEGORIES,
+            "tab": tab,
+            "today": date.today(),
+            "trainings": trainings,
+        },
+        headers=NO_STORE,
     )
 
 @app.get("/courses", response_class=HTMLResponse)

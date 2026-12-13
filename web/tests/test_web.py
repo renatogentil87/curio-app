@@ -34,10 +34,10 @@ def test_public_pages_never_call_the_api(client, fake_api):
 
 # ---------- Sign-in and sign-out ----------
 
-def test_sign_in_sends_signed_in_user_to_courses(client):
+def test_sign_in_sends_signed_in_user_to_their_trainings(client):
     r = client.get("/sign-in", follow_redirects=False)
     assert r.status_code == 303
-    assert r.headers["location"] == "/courses"
+    assert r.headers["location"] == "/my-trainings"
 
 
 def test_logout_expires_every_alb_cookie_shard_and_goes_to_cognito(client):
@@ -127,3 +127,61 @@ def test_api_refusing_identity_is_shown_as_sign_in_not_outage(client, signed_in,
 def test_api_failures_are_503(client, signed_in, fake_api, mode, path):
     fake_api.mode = mode
     assert client.get(path, headers=signed_in()).status_code == 503
+
+
+# ---------- Your trainings (the signed-in home page) ----------
+
+def test_my_trainings_needs_a_verified_identity(client):
+    assert client.get("/my-trainings").status_code == 401
+
+
+def test_my_trainings_shows_the_three_tabs_with_counts(client, signed_in):
+    r = client.get("/my-trainings", headers=signed_in())
+    assert r.status_code == 200
+    assert "Welcome back, Lea" in r.text
+    for tab in ("Assigned", "Overdue", "Completed"):
+        assert tab in r.text
+    for key in ("assigned", "overdue", "completed"):
+        assert f'href="?tab={key}"' in r.text
+    assert r.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("tab,empty_text", [
+    ("assigned", "Nothing assigned right now"),
+    ("overdue", "all caught up"),
+    ("completed", "No completed trainings yet"),
+])
+def test_each_tab_shows_its_own_empty_state(client, signed_in, tab, empty_text):
+    r = client.get(f"/my-trainings?tab={tab}", headers=signed_in())
+    assert empty_text in r.text
+    assert f'href="?tab={tab}" aria-current="page"' in r.text
+
+
+def test_unknown_tab_falls_back_to_assigned(client, signed_in):
+    r = client.get("/my-trainings?tab=<script>", headers=signed_in())
+    assert r.status_code == 200
+    assert 'href="?tab=assigned" aria-current="page"' in r.text
+    assert "<script>" not in r.text
+
+
+def test_keyword_search_is_shown_but_disabled_until_opensearch(client, signed_in):
+    r = client.get("/my-trainings", headers=signed_in())
+    assert 'id="q"' in r.text and "Coming soon" in r.text
+    assert 'placeholder="Search trainings by title or topic" disabled' in r.text
+    # The working way to find courses is still there.
+    assert 'href="/courses?category=Networking"' in r.text
+
+
+def test_my_trainings_makes_no_api_call_yet(client, signed_in, fake_api):
+    client.get("/my-trainings", headers=signed_in())
+    assert fake_api.received == []
+
+
+def test_signed_in_header_links_home_to_trainings(client, signed_in):
+    r = client.get("/courses", headers=signed_in())
+    assert '<a class="brand" href="/my-trainings">' in r.text
+    assert 'href="/my-trainings"' in r.text and "Your trainings" in r.text
+
+
+def test_public_pages_logo_still_goes_to_landing(client):
+    assert '<a class="brand" href="/">' in client.get("/").text

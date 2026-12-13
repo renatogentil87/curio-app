@@ -27,6 +27,7 @@
 {% set items = trainings[tab] or [] %}
 
 {% block title %}Your trainings - Curio{% endblock %}
+{% block nav_trainings %}active{% endblock %}
 
 {% block extra_css %}
   /* Hero with the catalog search bar */
@@ -35,11 +36,17 @@
   .searchbar { display: flex; align-items: stretch; max-width: 640px; border: 2px solid #7d8998; border-radius: 24px; background: var(--surface); overflow: hidden; }
   .searchbar:focus-within { border-color: var(--primary); }
   .searchbar .icon { display: grid; place-items: center; padding: 0 4px 0 16px; color: var(--text-muted); font-size: 16px; }
-  .searchbar select { flex: 1; border: 0; border-radius: 0; min-height: 42px; padding: 0 12px; font-size: 15px; background: transparent; }
-  .searchbar select:focus { outline: none; }
+  .searchbar select, .searchbar input { flex: 1; border: 0; border-radius: 0; min-height: 42px; padding: 0 12px; font: inherit; font-size: 15px; background: transparent; color: var(--text); }
+  .searchbar select:focus, .searchbar input:focus { outline: none; }
   .searchbar button { border: 0; border-radius: 0; padding: 0 24px; font: inherit; font-weight: 700; cursor: pointer; background: var(--primary); color: #fff; }
   .searchbar button:hover { background: var(--primary-hover); }
-  .search-hint { margin: 8px 0 0 4px; font-size: 12px; }
+  .searchbar:has(input:disabled) { border-color: var(--border-strong); background: #f8f8f9; }
+  .searchbar input:disabled { cursor: not-allowed; }
+  .searchbar button:disabled { background: #e9ebed; color: #9ba7b6; cursor: not-allowed; }
+  .search-hint { margin: 10px 0 0 4px; font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .chip { padding: 4px 14px; border: 2px solid var(--border-strong); border-radius: 16px; color: var(--text); font-weight: 600; background: var(--surface); }
+  .chip:hover { border-color: var(--primary); color: var(--primary); text-decoration: none; }
 
   /* Tabs */
   .section-title { margin: 0 0 12px; }
@@ -72,22 +79,27 @@
 
 {% block content %}
   <section class="hero" aria-labelledby="page-title">
-    <p class="muted" style="margin: 0 0 4px;">Welcome back, {{ display_name }}</p>
-    <h1 id="page-title">Your trainings</h1>
+    <h1 id="page-title">Welcome back, {{ display_name }}</h1>
 
-    {# Catalog search: same request as the catalog page, GET /courses?category=... #}
-    <form class="searchbar" method="get" action="/courses" role="search">
+    {# Keyword search needs OpenSearch (roadmap step 27). Until then the box is
+       shown but disabled, so nobody gets an empty or broken results page.
+       To enable it: remove "disabled" from the input and button, and point the
+       form at the search route (GET /search?q=...). #}
+    <form class="searchbar" method="get" action="/search" role="search" aria-describedby="search-status">
       <span class="icon" aria-hidden="true">&#128269;</span>
-      <label for="category" class="visually-hidden" style="position:absolute;left:-9999px;">Search trainings by category</label>
-      <select id="category" name="category" required>
-        <option value="" disabled selected>Search your training by category</option>
-        {% for c in categories %}
-          <option value="{{ c }}">{{ c }}</option>
-        {% endfor %}
-      </select>
-      <button type="submit">Search</button>
+      <label for="q" style="position:absolute;left:-9999px;">Search trainings</label>
+      <input id="q" name="q" type="search" placeholder="Search trainings by title or topic" disabled>
+      <button type="submit" disabled>Search</button>
     </form>
-    <p class="search-hint muted">Searches the whole catalog. Find a training and request access from its page.</p>
+    <p id="search-status" class="search-hint muted">
+      <span class="badge badge-grey">Coming soon</span>
+      Keyword search is on its way. For now, browse by subject:
+    </p>
+    <div class="chips" aria-label="Browse by subject">
+      {% for c in categories %}
+        <a class="chip" href="/courses?category={{ c | urlencode }}">{{ c }}</a>
+      {% endfor %}
+    </div>
   </section>
 
   <h2 class="section-title">Your trainings</h2>
