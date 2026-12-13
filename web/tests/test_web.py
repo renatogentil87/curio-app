@@ -1,0 +1,129 @@
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+
+PAGES = ["/courses", "/courses?category=Networking", "/courses/c-net-101"]
+
+
+# ---------- Public pages: no sign-in, nothing personal ----------
+
+def test_health(client):
+    assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_landing_page_is_public_and_lists_subjects(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "Learning that fits your work" in r.text
+    for subject in ("Networking", "Security", "Programming"):
+        assert subject in r.text
+    assert 'action="/logout"' not in r.text
+
+
+def test_signed_out_page_is_public(client):
+    r = client.get("/signed-out")
+    assert r.status_code == 200
+    assert "Enjoy your break" in r.text
+    assert 'action="/logout"' not in r.text
+
+
+def test_public_pages_never_call_the_api(client, fake_api):
+    client.get("/")
+    client.get("/signed-out")
+    assert fake_api.received == []
+
+
+# ---------- Sign-in and sign-out ----------
+
+def test_sign_in_sends_signed_in_user_to_courses(client):
+    r = client.get("/sign-in", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/courses"
+
+
+def test_logout_expires_every_alb_cookie_shard_and_goes_to_cognito(client):
+    r = client.post("/logout", follow_redirects=False)
+    assert r.status_code == 303
+    location = r.headers["location"]
+    assert location.startswith("https://test-domain.auth.ca-central-1.amazoncognito.com/logout?")
+    assert "client_id=test-client" in location
+    assert "logout_uri=" in location and "redirect_uri" not in location
+    cookies = r.headers.get_list("set-cookie")
+    for i in range(4):
+        assert any(c.startswith(f"AWSELBAuthSessionCookie-{i}=") and "Max-Age=0" in c and "Path=/" in c
+                   for c in cookies)
+
+
+def test_logout_is_post_only(client):
+    assert client.get("/logout").status_code == 405
+
+
+# ---------- Signed-in pages ----------
+
+@pytest.mark.parametrize("path", PAGES)
+def test_pages_need_a_verified_identity(client, path):
+    assert client.get(path).status_code == 401
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_forged_identity_is_401(client, signed_in, path):
+    other = ec.generate_private_key(ec.SECP256R1())
+    assert client.get(path, headers=signed_in(key=other)).status_code == 401
+    assert client.get(path, headers=signed_in(signer="arn:evil")).status_code == 401
+
+
+def test_signed_in_page_shows_user_and_sign_out(client, signed_in):
+    r = client.get("/courses", headers=signed_in())
+    assert r.status_code == 200
+    assert "Lea" in r.text
+    assert 'action="/logout"' in r.text
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_display_name_falls_back_and_never_shows_none(client, signed_in):
+    r = client.get("/courses", headers=signed_in(claims={"sub": "u2", "username": "test-learner"}))
+    assert "test-learner" in r.text
+    assert ">None<" not in r.text
+
+
+def test_search_shows_courses(client, signed_in):
+    r = client.get("/courses?category=Networking", headers=signed_in())
+    assert r.status_code == 200
+    assert "VPC Basics" in r.text
+
+
+def test_unknown_category_is_400(client, signed_in, fake_api):
+    assert client.get("/courses?category=Cooking", headers=signed_in()).status_code == 400
+    assert fake_api.received == []
+
+
+def test_course_page(client, signed_in):
+    assert client.get("/courses/c-net-101", headers=signed_in()).status_code == 200
+
+
+def test_unknown_course_is_404(client, signed_in):
+    assert client.get("/courses/nope", headers=signed_in()).status_code == 404
+
+
+# ---------- The web-to-API hop ----------
+
+def test_identity_reaches_the_api_through_the_internal_alb(client, signed_in, fake_api):
+    headers = signed_in()
+    client.get("/courses?category=Networking", headers=headers)
+    client.get("/courses/c-net-101", headers=headers)
+    token = headers["x-amzn-oidc-data"]
+    assert fake_api.received == [("/courses", token), ("/courses/c-net-101", token)]
+
+
+@pytest.mark.parametrize("path", ["/courses?category=Networking", "/courses/c-net-101"])
+def test_api_refusing_identity_is_shown_as_sign_in_not_outage(client, signed_in, fake_api, path):
+    fake_api.mode = "401"
+    r = client.get(path, headers=signed_in())
+    assert r.status_code == 401
+    assert "sign in again" in r.text
+
+
+@pytest.mark.parametrize("mode", ["500", "timeout"])
+@pytest.mark.parametrize("path", ["/courses?category=Networking", "/courses/c-net-101"])
+def test_api_failures_are_503(client, signed_in, fake_api, mode, path):
+    fake_api.mode = mode
+    assert client.get(path, headers=signed_in()).status_code == 503

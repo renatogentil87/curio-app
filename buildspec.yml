@@ -1,0 +1,102 @@
+version: 0.2
+
+# Curio app buildspec, owned by the app team. The platform team's pipeline
+# (curio-infra/infra/cicd) runs it in two CodeBuild actions, choosing with MODE:
+#
+#   MODE=test   install test dependencies, run the API and web unit tests,
+#               publish JUnit reports. Any failing test fails the action.
+#               Needs no AWS permissions.
+#
+#   MODE=build  build both images for ARM64, tag them with the commit SHA,
+#               push them to ECR, and write the files the ECS deploy actions read:
+#                 imagedefinitions-web.json   imagedefinitions-api.json
+#               If an image with this tag already exists (a re-run of the same
+#               commit), it is not rebuilt: ECR tags are immutable.
+#
+# Environment variables the pipeline must set (platform contract):
+#   MODE              test | build
+#   COMMIT_ID         full commit SHA of curio-app, from #{SourceVariables.CommitId}
+#   ECR_REGISTRY      <account>.dkr.ecr.<region>.amazonaws.com   (build only)
+#   WEB_REPOSITORY    ECR repository name for the web image       (build only)
+#   API_REPOSITORY    ECR repository name for the API image       (build only)
+#   WEB_CONTAINER     container name in the web task definition   (default: web)
+#   API_CONTAINER     container name in the API task definition   (default: api)
+
+env:
+  variables:
+    WEB_CONTAINER: "web"
+    API_CONTAINER: "api"
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - python --version
+      - |
+        if [ "$MODE" = "test" ]; then
+          # The two apps both use the package name "app", so each gets its own
+          # virtual environment and its own pytest run.
+          python -m venv /tmp/venv-api && /tmp/venv-api/bin/pip install -q -r api/requirements-dev.txt
+          python -m venv /tmp/venv-web && /tmp/venv-web/bin/pip install -q -r web/requirements-dev.txt
+        fi
+
+  build:
+    commands:
+      - |
+        set -eu
+        case "$MODE" in
+          test)
+            mkdir -p reports
+            (cd api && /tmp/venv-api/bin/python -m pytest tests -q -p no:cacheprovider --junitxml=../reports/api.xml)
+            (cd web && /tmp/venv-web/bin/python -m pytest tests -q -p no:cacheprovider --junitxml=../reports/web.xml)
+            ;;
+
+          build)
+            : "${COMMIT_ID:?COMMIT_ID must be set by the pipeline}"
+            : "${ECR_REGISTRY:?}" "${WEB_REPOSITORY:?}" "${API_REPOSITORY:?}"
+            TAG=$(echo "$COMMIT_ID" | cut -c1-7)
+            REGISTRY_ID=$(echo "$ECR_REGISTRY" | cut -d. -f1)
+            echo "tag: $TAG  registry: $ECR_REGISTRY"
+
+            aws ecr get-login-password --region "$AWS_DEFAULT_REGION" \
+              | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+
+            build_and_push () {   # $1 = folder (web|api), $2 = repository name
+              IMAGE="$ECR_REGISTRY/$2:$TAG"
+              if aws ecr describe-images --registry-id "$REGISTRY_ID" --repository-name "$2" \
+                   --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+                echo "$IMAGE already exists, not rebuilding"
+              else
+                docker build --platform linux/arm64 -t "$IMAGE" "$1"
+                docker push "$IMAGE"
+              fi
+            }
+            build_and_push web "$WEB_REPOSITORY"
+            build_and_push api "$API_REPOSITORY"
+
+            # What the ECS deploy actions read: which container gets which image.
+            printf '[{"name":"%s","imageUri":"%s"}]' "$WEB_CONTAINER" "$ECR_REGISTRY/$WEB_REPOSITORY:$TAG" > imagedefinitions-web.json
+            printf '[{"name":"%s","imageUri":"%s"}]' "$API_CONTAINER" "$ECR_REGISTRY/$API_REPOSITORY:$TAG" > imagedefinitions-api.json
+            cat imagedefinitions-web.json imagedefinitions-api.json
+            ;;
+
+          *)
+            echo "unknown MODE=$MODE (expected test | build)" && exit 1
+            ;;
+        esac
+
+reports:
+  unit-tests:
+    files:
+      - "reports/*.xml"
+    file-format: JUNITXML
+
+artifacts:
+  # Each mode produces at least one of these: test -> reports, build -> imagedefinitions.
+  # (CodeBuild fails the build if no artifact file matches at all.)
+  files:
+    - imagedefinitions-web.json
+    - imagedefinitions-api.json
+    - reports/*.xml
+  discard-paths: yes
