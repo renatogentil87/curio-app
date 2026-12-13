@@ -125,10 +125,12 @@
 <body>
   <header class="topnav">
     <div class="topnav-inner">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">C</span>Curio</a>
+      {# Signed in: the logo goes to the user's home page; signed out: the public landing page. #}
+      <a class="brand" href="{{ '/my-trainings' if user else '/' }}"><span class="brand-mark" aria-hidden="true">C</span>Curio</a>
       {# Pages that have no signed-in user (signed_out.html) empty this block. #}
       {% block nav %}
       <nav aria-label="Main">
+        <a href="/my-trainings" class="{% block nav_trainings %}{% endblock %}">Your trainings</a>
         <a href="/courses" class="{% block nav_courses %}{% endblock %}">Browse courses</a>
       </nav>
       {% endblock %}
