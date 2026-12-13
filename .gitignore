@@ -7,6 +7,9 @@ venv/
 .pytest_cache/
 .coverage
 htmlcov/
+# Build outputs (created by buildspec.yml; the pipeline keeps its own copies)
+reports/
+imagedefinitions-*.json
 # Editor / OS
 .idea/
 .vscode/
