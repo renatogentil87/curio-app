@@ -21,7 +21,7 @@ doesn't happen again. The goal is to fix the system, not to blame a person.
 ## Index
 
 | ID | Date | Incident | Status |
-|---|---|---|---|
-| [RCA-1020](RCA-1020.md) | 2026-12-12 | | Draft |
+|---|---|---|--------|
+| [RCA-1020](RCA-1020.md) | 2026-12-12 | | Done   |
 
 Next ID: **RCA-1021**
