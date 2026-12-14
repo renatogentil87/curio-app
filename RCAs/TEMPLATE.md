@@ -1,137 +1,175 @@
-# RCA-XXXX: <one-line title: what users saw, and where>
+# RCA-XXXX: <title: what users saw, where, and the trigger in a few words>
 
 <!--
-How to use: copy this file to RCA-<next number>.md, replace XXXX, fill in the
-sections. Guidance is in comments like this one; it doesn't show when rendered.
-Suggested order: timeline, impact, incident questions, five whys, root cause,
-what went well/poorly, action items, lessons, and the summary LAST.
+Structure follows the standard AWS COE layout. Guidance is in comments like
+this one; it doesn't show when GitHub renders the file.
+Suggested writing order: Timeline, Customer Impact, Incident Response Analysis,
+Post Incident Analysis, 5 Whys, Action Items, Lessons Learned, then Summary LAST.
 Public repo: no account IDs, secrets, cookies, internal links or ticket numbers.
-Blameless: roles (platform team, app team), not names; facts, not judgement words.
+Blameless: name roles (platform team, app team), not people.
+Link every action item where it's justified, as [AI-n](#action-items).
 -->
 
 | | |
 |---|---|
 | **ID** | RCA-XXXX |
 | **Status** | Draft <!-- Draft / In review / Final --> |
-| **Date of incident** | <!-- YYYY-MM-DD --> |
+| **Incident date** | <!-- YYYY-MM-DD --> |
 | **Environment** | <!-- dev / stage / prod --> |
-| **Severity** | <!-- High / Medium / Low, and why --> |
+| **Severity** | <!-- and why --> |
 | **Author** | <!-- role --> |
-| **Duration** | <!-- start to recovery, HH:MM to HH:MM UTC --> |
-| **Detected by** | <!-- person, alarm, test; and how long after the start --> |
 
-## 1. Summary
+## Background
 
 <!--
-Four or five sentences that stand alone: what users saw, when, for how long, the
-root cause in one sentence, how it was fixed, and the main change that prevents
-it. Someone who reads only this paragraph should understand the incident.
+What a reader needs to know to follow the rest: each component involved, in one
+or two lines (what it does, who owns it), and any term you use later. Then one
+sentence on what this RCA focuses on.
 -->
 
-## 2. Impact
+## Summary
+
+All times are in UTC.
 
 <!--
-- How many requests / users / operations failed, with the source of the number.
-- What exactly users experienced (page, error message, status code).
-- What still worked.
-- Was any data lost, corrupted or exposed?
+Paragraph 1: on <date>, between <start> and <end> (<duration>), <who> experienced
+<what>, receiving <status code / message>. Point to Customer Impact for detail.
+
+Paragraph 2: what triggered it, and the mechanism by which it reached users.
+
+Then one paragraph per failure mode, each ending with the action item that fixes
+it: [AI-n](#action-items).
+
+Last paragraph: the direction you're taking so this class of problem doesn't
+recur. Write this section last.
 -->
 
-## 3. Timeline (UTC)
+## Metrics / Graphs
 
 <!--
-Every row needs a source (logs, Git, metrics, pipeline history), not memory.
-Include the trigger, the start of impact, detection, each diagnosis step
-(including wrong turns), the mitigation, recovery, and closing the incident.
-Mark anything not yet confirmed with "(verify)".
+One graph per symptom (e.g. 5xx per 5 minutes, API 4xx per 5 minutes). Under each:
+the source (query or dashboard name) and a sentence saying what it shows.
+Images go in RCAs/images/.
 -->
 
-| Time | Event | Source |
-|---|---|---|
-| | | |
-
-## 4. Metrics
+## Customer Impact
 
 <!--
-The graph that shows the incident, with a sentence saying what it shows:
-when it started, when it ended, and what the normal level is.
-Put screenshots in RCAs/images/ and link them here.
+Start with the same one-sentence statement as the Summary, then per affected
+page or API:
+**<page or API>**: between HH:MM and HH:MM UTC (<duration>), <how many users /
+requests> experienced <failure rate>, receiving <error>.
+Say what still worked, and whether any data was lost or exposed.
 -->
 
-## 5. Incident questions
-
-### Detection
-<!--
-How was it detected, and how long after it started? Was there an alarm? If
-not, why not, and what alarm or test would have caught it, how quickly?
--->
-
-### Diagnosis
-<!--
-How long from detection to knowing the cause? Which logs and metrics helped,
-which were missing? What slowed it down, and why did wrong turns look plausible?
--->
-
-### Mitigation
-<!--
-What restored service? Was rollback possible, and why was it chosen or not?
-How long from cause found to recovered, and how could that be shorter?
--->
-
-### Prevention
-<!--
-Why did the change pass review, tests and the pipeline? What would have
-stopped it before it reached this environment?
--->
-
-## 6. Five whys
+*Consider how blast radius could be reduced. As a thought exercise, how could you cut the blast radius for a similar event in half?*
 
 <!--
-Start from the impact and keep asking "why" until you reach something you can
-change in the system: a test, an alarm, a process, a design. Not a person.
-Check: could the same thing happen to another careful engineer? If yes, you
-have found a system cause. Add a second chain for "why did it last so long".
+One bullet per gap that widened the impact:
+* **<gap>** - what it allowed to happen, and what would have contained it. [AI-n](#action-items)
 -->
 
-1. **Why ...?**
-2. **Why ...?**
-3. **Why ...?**
-4. **Why ...?**
-5. **Why ...?**
+## What Went Well
 
-## 7. Root cause
+<!-- * **<thing>** - what it did, and why it helped. -->
+
+## Incident Response Analysis
+
+* **How was the event detected (e.g. our alarm, another team's alarm, manual)?**
+    * 
+* **How long did it take to detect the issue? How could time to detection be improved? As a thought exercise, how would you have cut the time in half?**
+    * 
+* **How did you reach the point where you knew how to mitigate the impact? How long did this take?**
+    * 
+* **After this point, how long did it take to mitigate the issue? How could time to mitigation be improved? As a thought exercise, how would you have cut the time in half?**
+    * 
+* **Did you notify affected users? If yes, how quickly from the start of impact?**
+    * 
+* **How did you confirm that your system was fully recovered?**
+    * 
+
+## Post Incident Analysis
+
+*Answer the following questions about the diagnosis of the event:*
+
+* **How was the root cause diagnosed?**
+    * 
+* **Did you have a test designed to identify this failure mode?**
+    * <!-- Yes / No -->
+    * **If no, why not? If there are challenges that prevent such a test, what are they?**
+        * 
+* **Can an automated test prevent this event from reoccurring?**
+    * 
+* **How long did it take to diagnose the issue? How could time to diagnosis be improved? As a thought exercise, how would you have cut the time in half?**
+    * 
+* **Did you have a test designed to exercise recovery from this failure mode?**
+    * <!-- Yes / No -->
+    * **If no, why not? If there are challenges that prevent such a test, what are they?**
+        * 
+* **Did you have an existing backlog item or ticket which, if addressed, would have prevented or greatly reduced impact of this event?**
+    * <!-- Yes / No -->
+    * **If yes, why was this not completed prior to the event?**
+        * 
+
+## Timeline
+
+All times are in UTC.
 
 <!--
-One paragraph. Name the mechanism, then say what confirms it (a log entry,
-a reproduction, the fix working). If part of it is unconfirmed, say so plainly.
+Every entry comes from a source (logs, Git, pipeline history, metrics), not memory.
+Mark the key moments in bold: [Event Starts] (the trigger), [Impact Begins],
+[Detection], [Root Cause Identified], [Mitigation], [Impact Ends], [Event Ends].
+Include the diagnosis steps and wrong turns too.
 -->
 
-## 8. What went well
+**YYYY-MM-DD**
 
-<!-- Real things that helped, and why each one helped. -->
+* HH:MM - **[Event Starts]** - 
+* HH:MM - **[Impact Begins]** - 
+* HH:MM - **[Detection]** - 
+* HH:MM - 
+* HH:MM - **[Impact Ends]** - 
+* HH:MM - **[Event Ends]** - 
 
-## 9. What went poorly
-
-<!-- Gaps in detection, diagnosis, mitigation or prevention. No blame. -->
-
-## 10. Action items
+## 5 Whys
 
 <!--
-Each item is concrete and checkable ("alarm on X below Y for 5 minutes", not
-"monitor better"), and maps to a question above. Every item has an owner, a
-priority, a due date and a PR or issue. Types:
-Detect (find it sooner), Prevent (stop it happening), Recover (restore faster),
-Learn (docs, runbooks, training).
+Group the chains by theme, for example "Why users saw errors" and
+"Detection, root cause and mitigation". Keep asking why until you reach
+something you can change in the system (a test, an alarm, a design, a process),
+not a person. Where a "why" has a fix, end it with [AI-n](#action-items).
 -->
 
-| # | Action | Type | Owner | Priority | Due | Tracking |
+**<theme 1>**
+
+* Why ...?
+    * 
+* Why ...?
+    * 
+* Why ...?
+    * 
+
+**Detection, Root Cause & Mitigation**
+
+* Why ...?
+    * 
+* Why ...?
+    * 
+
+## Lessons Learned
+
+<!-- General lessons another team could apply, one per bullet. -->
+
+* 
+
+## Action Items
+
+<!--
+Each item is concrete and checkable, has an owner, a priority and a due date, and
+links to the PR or issue that delivers it. Every item is referenced from the
+section that justifies it. Types: Detect, Prevent, Recover, Learn.
+-->
+
+| ID | Action | Type | Owner | Priority | Due | Tracking |
 |---|---|---|---|---|---|---|
-| 1 | | | | | | |
-
-## 11. Lessons learned
-
-<!-- What would you tell another team about this, in two or three sentences? -->
-
-## 12. Related
-
-<!-- The change that triggered it, the fix PRs, ADRs, runbooks. -->
+| AI-1 | | | | | | |
