@@ -5,11 +5,11 @@
 | | |
 |---|---|
 | **ID** | RCA-1020 |
-| **Status** | In review: fix deployed, root cause mechanism still open ([AI-11](#action-items)) |
+| **Status** | In review: fix deployed, root cause mechanism still open ([AI-4](#action-items)) |
 | **Incident date** | 2026-12-12 |
 | **Environment** | Production |
 | **Severity** | High: a core feature unavailable to every signed-in user for 2 hours 39 minutes |
-| **Author** | Platform team |
+| **Author** | App team, with the platform team |
 
 ## Background
 
@@ -30,11 +30,11 @@ On 2026-12-12, between 18:41 and 21:20 (2 hours 39 minutes), signed-in learners 
 
 The trigger was a feature change merged at 18:31 (`6dfd578`). It made the API require a verified identity on its two catalog routes, `/courses` and `/courses/{course_id}`. The web service passed that identity as the signed token in `x-amzn-oidc-data`, through the internal load balancer. From 18:41:44, every catalog request reached the API without a usable token. The API rejected each one with 401 before querying DynamoDB, and the web service showed each 401 to the learner as a 503. Web 5XX and API 4XX counts matched one for one.
 
-**The API rejected the identity, and why is not yet proven.** The deployed web service did forward the token; this was checked in the deployed image. AWS documentation doesn't say that a load balancer removes `x-amzn-oidc-*` headers it didn't add, so the mechanism is a hypothesis: the internal load balancer may remove or replace headers with the names ALB authentication uses. A test that drops those headers on that hop reproduces the failure exactly, which shows the hypothesis fits the symptoms, not that it's true. The fix (`800c90a`, deployed at 21:17) sends the same signed token under our own header name, `x-curio-identity`, and the API verifies it exactly as before. Search recovered at 21:20, which supports the hypothesis. Confirming the mechanism is tracked as [AI-11](#action-items). [AI-1](#action-items)
+**The API rejected the identity, and why is not yet proven.** The deployed web service did forward the token; this was checked in the deployed image. AWS documentation doesn't say that a load balancer removes `x-amzn-oidc-*` headers it didn't add, so the mechanism is a hypothesis: the internal load balancer may remove or replace headers with the names ALB authentication uses. A test that drops those headers on that hop reproduces the failure exactly, which shows the hypothesis fits the symptoms, not that it's true. The fix (`800c90a`, deployed at 21:17) sends the same signed token under our own header name, `x-curio-identity`, and the API verifies it exactly as before. Search recovered at 21:20, which supports the hypothesis. Confirming the mechanism is tracked as [AI-4](#action-items). [done](#completed)
 
-**An identity refusal was reported as an outage.** The web service showed every failed API call as a 503, including the API's 401s. Learners saw "API call failed", and the real status code was only visible in the last line of an error traceback. The same fix now shows a sign-in message for 401 and 403, and keeps 503 for timeouts, connection errors and API 5XX. [AI-2](#action-items)
+**An identity refusal was reported as an outage.** The web service showed every failed API call as a 503, including the API's 401s. Learners saw "API call failed", and the real status code was only visible in the last line of an error traceback. The same fix now shows a sign-in message for 401 and 403, and keeps 503 for timeouts, connection errors and API 5XX. [done](#completed)
 
-**Nothing caught the change before learners did.** The images were built and pushed by hand from a feature-branch commit, with no unit tests and no check after the deploy. No alarm watched the error rate, and there was no on-call rotation. The failure was noticed 10 minutes after it started, but investigation only began 87 minutes after that. [AI-3](#action-items) [AI-4](#action-items) [AI-5](#action-items) [AI-6](#action-items)
+**Nothing caught the change before learners did.** The images were built and pushed by hand from a feature-branch commit, with no unit tests and no check after the deploy. No alarm watched the error rate, and there was no on-call rotation. The failure was noticed 10 minutes after it started, but investigation only began 87 minutes after that. [done](#completed) [AI-2](#action-items) [AI-1](#action-items)
 
 Every application change now goes through a delivery pipeline: unit tests, including one that sends the token across a load balancer that drops `x-amzn-oidc-*` headers; one image build from `main`; a deploy with automatic rollback; and a smoke test against the live site. A dashboard shows web and API errors side by side, and alarms with paging are next.
 
@@ -70,8 +70,8 @@ Learners could still sign in, sign out and load the landing page. There was no w
 
 *Consider how blast radius could be reduced. As a thought exercise, how could you cut the blast radius for a similar event in half?*
 
-* **One change hit every user at once.** The new images replaced all tasks in a single deploy, so 100% of traffic failed within 2 minutes. A canary or linear deployment, sending a few percent of traffic to the new version and rolling back automatically on errors, would have limited the impact to a small share of learners for a few minutes. [AI-12](#action-items)
-* **A new requirement and its rollout shipped together.** The API began rejecting calls without a token in the same release that started relying on the token reaching it. Shipping the check in report-only mode first, logging failures without rejecting, would have shown the missing header with zero user impact. [AI-13](#action-items)
+* **One change hit every user at once.** The new images replaced all tasks in a single deploy, so 100% of traffic failed within 2 minutes. A canary or linear deployment, sending a few percent of traffic to the new version and rolling back automatically on errors, would have limited the impact to a small share of learners for a few minutes. [AI-2](#action-items)
+* **A new requirement and its rollout shipped together.** The API began rejecting calls without a token in the same release that started relying on the token reaching it. Shipping the check in report-only mode first, logging failures without rejecting, would have shown the missing header with zero user impact. [AI-5](#action-items)
 
 ## What Went Well
 
@@ -86,15 +86,15 @@ Learners could still sign in, sign out and load the landing page. There was no w
 * **How long did it take to detect the issue? How could time to detection be improved? As a thought exercise, how would you have cut the time in half?**
     * 10 minutes, from the first 503 at 18:41 to 18:51. That was luck: someone happened to be using the site.
     * The bigger delay came after detection. With no alarm and no on-call rotation, the report wasn't treated as an outage, and investigation started 87 minutes later, at 20:18.
-    * An alarm on web target 5XX and API target 4XX, paging an on-call engineer, would have detected it within 2 to 3 minutes and started the investigation straight away. That alone would have cut the outage from 2 hours 39 minutes to under 1 hour. [AI-6](#action-items)
+    * An alarm on web target 5XX and API target 4XX, paging an on-call engineer, would have detected it within 2 to 3 minutes and started the investigation straight away. That alone would have cut the outage from 2 hours 39 minutes to under 1 hour. [AI-1](#action-items)
 * **How did you reach the point where you knew how to mitigate the impact? How long did this take?**
     * By 21:02 the failure was narrowed to the identity header on the hop from the web service, through the internal load balancer, to the API: the deployed web service forwarded `x-amzn-oidc-data`, but the API rejected every catalog call with 401. Why the header didn't arrive was unknown, but the mitigation didn't depend on it: send the same signed token under our own header name, `x-curio-identity`, so the result no longer depends on what happens to `x-amzn-oidc-*` headers on that hop. A test with a hop that drops those headers failed with the old code and passed with the change. This took 9 minutes, to 21:11.
-    * **A rollback was available, and in hindsight it was the better first move.** Redeploying the previous API image would have restored search within minutes. We fixed forward instead, because rolling back meant running the API without its new identity check for a while. For a customer-facing outage, restore service first and fix second; the trade-off should have been made explicitly and quickly, not by default. [AI-8](#action-items)
+    * **A rollback was available, and in hindsight it was the better first move.** Redeploying the previous API image would have restored search within minutes. We fixed forward instead, because rolling back meant running the API without its new identity check for a while. For a customer-facing outage, restore service first and fix second; the trade-off should have been made explicitly and quickly, not by default. [AI-3](#action-items)
 * **After this point, how long did it take to mitigate the issue? How could time to mitigation be improved? As a thought exercise, how would you have cut the time in half?**
     * 9 minutes: the fix was committed at 21:15, the images were built and pushed by hand, the deployment change was merged at 21:17, and search recovered at 21:20.
-    * To cut it in half: the delivery pipeline now builds and deploys images on merge, removing the manual build [AI-4](#action-items), and a documented one-step rollback would have restored service while the fix was prepared [AI-8](#action-items).
+    * To cut it in half: the delivery pipeline now builds and deploys images on merge, removing the manual build [done](#completed), and a documented one-step rollback would have restored service while the fix was prepared [AI-3](#action-items).
 * **Did you notify affected users? If yes, how quickly from the start of impact?**
-    * No. There is no status page or in-app banner, so learners only saw an error message with no explanation or expected recovery time. [AI-14](#action-items)
+    * No. There is no status page or in-app banner, so learners only saw an error message with no explanation or expected recovery time. A status page is a reasonable next step, but it isn't in this RCA's action items, which focus on stopping this failure.
 * **How did you confirm that your system was fully recovered?**
     * A signed-in test user searched each subject and opened a course page successfully at 21:20 and 21:21.
     * The web service's access logs show 200 for catalog searches from 21:20, and the API logged no new identity failures.
@@ -108,13 +108,13 @@ Learners could still sign in, sign out and load the landing page. There was no w
     * The web service's error logs showed each failed request raising an HTTP error on the API's response, so the API was answering with an error status. Web 5XX and API 4XX counts matched one for one, which pointed at the API rejecting requests rather than failing.
     * The API logs each rejection with its reason. <!-- Confirm with the Logs Insights query before publishing: if every reason is "missing x-amzn-oidc-data header", state it here; if not, the root cause section changes. -->
     * The deployed web image was checked and did forward the header, which placed the loss on the hop between the two services.
-    * The mechanism, why that hop lost the header, is still unconfirmed. [AI-11](#action-items)
+    * The mechanism, why that hop lost the header, is still unconfirmed. [AI-4](#action-items)
 * **Did you have a test designed to identify this failure mode?**
     * No.
     * **If no, why not? If there are challenges that prevent such a test, what are they?**
         * The identity check was tested only by calling the API directly. No test sent a request through a load balancer, and the application had no automated tests running before deploys at all.
 * **Can an automated test prevent this event from reoccurring?**
-    * Yes. A unit test now sends the token across a simulated hop that drops `x-amzn-oidc-*` headers, and it runs on every change. [AI-3](#action-items) A signed-in smoke test after each deploy would catch the wider class of "signed-in pages broken" failures that unit tests can't see. [AI-5](#action-items)
+    * Yes. A unit test now sends the token across a simulated hop that drops `x-amzn-oidc-*` headers, and it runs on every change. [done](#completed) A signed-in smoke test after each deploy would catch the wider class of "signed-in pages broken" failures that unit tests can't see. [AI-2](#action-items)
 * **How long did it take to diagnose the issue? How could time to diagnosis be improved? As a thought exercise, how would you have cut the time in half?**
     * 44 minutes of active diagnosis, from 20:18 to 21:02. Most of it went to getting to the right log line, not to understanding it:
         * The web service turned the API's 401 into a 503, so the real status code was hidden in the last line of an error traceback.
@@ -122,14 +122,14 @@ Learners could still sign in, sign out and load the landing page. There was no w
         * About 25 minutes went to building a script to reproduce the failure, which wasn't needed: one failed request had already logged everything.
         * One false lead: the deployed image's tag didn't match any commit on `main`, only because of a squash merge, and it took time to rule out.
     * To cut the time in half or more:
-        * A dashboard with web 5XX and API 4XX side by side points at the API from the first look, in under 5 minutes. [AI-7](#action-items)
-        * A saved query for the API's identity failures gives the exact reason in one step. [AI-8](#action-items)
-        * The web service now shows a 401 as a sign-in problem, so the status code is visible straight away. [AI-2](#action-items)
-        * Working read-only log access for whoever is on call. [AI-9](#action-items)
+        * A dashboard with web 5XX and API 4XX side by side points at the API from the first look, in under 5 minutes. [done](#completed)
+        * A saved query for the API's identity failures gives the exact reason in one step. [AI-3](#action-items)
+        * The web service now shows a 401 as a sign-in problem, so the status code is visible straight away. [done](#completed)
+        * Working read-only log access for whoever is on call. [AI-3](#action-items)
 * **Did you have a test designed to exercise recovery from this failure mode?**
     * No.
     * **If no, why not? If there are challenges that prevent such a test, what are they?**
-        * Recovery was a manual fix and deploy. There was no automatic rollback and no documented rollback to rehearse. The deployment now rolls back automatically when new tasks fail their health checks, but a version that starts fine and then rejects requests, as here, still needs a smoke test or alarm to trigger it. [AI-5](#action-items) [AI-12](#action-items)
+        * Recovery was a manual fix and deploy. There was no automatic rollback and no documented rollback to rehearse. The deployment now rolls back automatically when new tasks fail their health checks, but a version that starts fine and then rejects requests, as here, still needs a smoke test or alarm to trigger it. [AI-2](#action-items)
 * **Did you have an existing backlog item or ticket which, if addressed, would have prevented or greatly reduced impact of this event?**
     * Yes.
     * **If yes, why was this not completed prior to the event?**
@@ -166,36 +166,36 @@ All times are in UTC.
 * Why did the API return 401?
     * Since `6dfd578`, the API requires a verified identity on its catalog routes. The calls reached it without the identity header, so it rejected them.
 * Why did the calls arrive without the identity header?
-    * The web service sent the token in `x-amzn-oidc-data`, a header name ALB authentication uses, and it didn't arrive across the internal load balancer. Why is not confirmed. The token now travels as `x-curio-identity`. [AI-1](#action-items) [AI-11](#action-items)
+    * The web service sent the token in `x-amzn-oidc-data`, a header name ALB authentication uses, and it didn't arrive across the internal load balancer. Why is not confirmed. The token now travels as `x-curio-identity`. [done](#completed) [AI-4](#action-items)
 * Why wasn't the missing header found before production?
-    * The identity check was only tested by calling the API directly, never through a load balancer. Nothing exercised the real path before learners did. [AI-3](#action-items)
+    * The identity check was only tested by calling the API directly, never through a load balancer. Nothing exercised the real path before learners did. [done](#completed)
 * Why could an untested change reach production at all?
-    * Images were built and pushed by hand, with no automated tests, no staged rollout and no check after the deploy. The pipeline only deployed infrastructure. [AI-4](#action-items) [AI-12](#action-items)
+    * Images were built and pushed by hand, with no automated tests, no staged rollout and no check after the deploy. The pipeline only deployed infrastructure. [done](#completed) [AI-2](#action-items)
 * Why would today's smoke test still miss it?
-    * It only checks public pages and that protected pages redirect to sign-in. The failing pages need a signed-in user. [AI-5](#action-items)
+    * It only checks public pages and that protected pages redirect to sign-in. The failing pages need a signed-in user. [AI-2](#action-items)
 
 **Why every learner was affected at once**
 
 * Why did 100% of learners see the failure within 2 minutes?
-    * The deployment replaced every task in one step, and the API's new check rejected requests from the first one. Neither a canary deployment nor a report-only phase for the check limited the impact. [AI-12](#action-items) [AI-13](#action-items)
+    * The deployment replaced every task in one step, and the API's new check rejected requests from the first one. Neither a canary deployment nor a report-only phase for the check limited the impact. [AI-2](#action-items) [AI-5](#action-items)
 
 **Why the error was misleading**
 
 * Why did learners and logs show an outage instead of an identity problem?
-    * The web service mapped every non-2XX response from the API to 503, including 401 and 403. It now shows a sign-in message for those. [AI-2](#action-items)
+    * The web service mapped every non-2XX response from the API to 503, including 401 and 403. It now shows a sign-in message for those. [done](#completed)
 
 **Detection, Root Cause & Mitigation**
 
 * Why was the failure noticed by a person, and not by an alarm?
-    * No alarm watched web 5XX or API 4XX, and no dashboard showed them. [AI-6](#action-items) [AI-7](#action-items)
+    * No alarm watched web 5XX or API 4XX, and no dashboard showed them. [AI-1](#action-items) [done](#completed)
 * Why did investigation only start 87 minutes after detection?
-    * There was no alarm to signal an outage and no on-call rotation to page, so the report waited. [AI-6](#action-items)
+    * There was no alarm to signal an outage and no on-call rotation to page, so the report waited. [AI-1](#action-items)
 * Why did diagnosis take 44 minutes?
-    * The status code was hidden behind the 503, log access for the investigator wasn't working, and time went to a reproduction script that wasn't needed. There was no runbook or saved query. [AI-8](#action-items) [AI-9](#action-items)
+    * The status code was hidden behind the 503, log access for the investigator wasn't working, and time went to a reproduction script that wasn't needed. There was no runbook or saved query. [AI-3](#action-items)
 * Why did learners stay down while the fix was being built?
-    * Rolling back wasn't the default first step, and no documented rollback existed. [AI-8](#action-items)
+    * Rolling back wasn't the default first step, and no documented rollback existed. [AI-3](#action-items)
 * Why is some of the evidence for this RCA at risk?
-    * The web service's logs are kept for only 7 days. [AI-10](#action-items)
+    * The web service's logs are kept for only 7 days. [AI-3](#action-items)
 
 ## Lessons Learned
 
@@ -208,19 +208,24 @@ All times are in UTC.
 
 ## Action Items
 
-| ID | Action | Type | Owner | Priority | Due | Tracking |
-|---|---|---|---|---|---|---|
-| AI-1 | Send the identity to the API as `x-curio-identity`; the API verifies it exactly as before | Prevent | App team | High | Done | `800c90a` |
-| AI-2 | Show a sign-in message for API 401 and 403; keep 503 for timeouts, connection errors and API 5XX | Detect | App team | Medium | Done | `800c90a` |
-| AI-3 | Unit test that sends the identity across a load balancer hop that drops `x-amzn-oidc-*` headers | Prevent | App team | High | Done | curio-app #1 |
-| AI-4 | Delivery pipeline: unit tests, one image build from `main`, deploy with automatic rollback, smoke test | Prevent | Platform team | High | Done | curio-infra #82, #83 |
-| AI-5 | Signed-in smoke test: a test user loads a catalog page after each deploy | Detect | Platform team | High | 2026-12-19 | |
-| AI-6 | Alarms on web target 5XX and API target 4XX, paging an on-call rotation | Detect | Platform team | High | 2026-12-19 | |
-| AI-7 | Dashboard with web 5XX and API 4XX side by side | Detect | Platform team | High | Done | |
-| AI-8 | Runbook for "web returns 503": saved queries, and a one-step rollback to the previous images as the first response | Recover | Platform team | High | 2026-12-22 | |
-| AI-9 | Working read-only access to production logs for the on-call engineer | Recover | Platform team | Medium | 2026-12-22 | |
-| AI-10 | Keep the web service's logs for 30 days, like the API's | Learn | Platform team | Medium | 2026-12-19 | |
-| AI-11 | Confirm why `x-amzn-oidc-data` didn't arrive across the internal load balancer (AWS Support case or an echo-target experiment), then record the design in an ADR | Learn | Platform team | High | 2026-12-31 | |
-| AI-12 | Canary or linear deployments for the web and API services, rolling back automatically on error alarms | Prevent | Platform team | Medium | 2027-01-15 | |
-| AI-13 | Ship new request checks in report-only mode first: log failures without rejecting, then enforce | Prevent | App team | Medium | 2027-01-15 | |
-| AI-14 | Status page or in-app banner to tell learners about an incident and its expected recovery | Recover | Platform team | Low | 2027-01-31 | |
+### Completed
+
+These were delivered during or right after the incident, so they're listed here rather than as open action items.
+
+| Change | Type | Owner | Tracking |
+|---|---|---|---|
+| Send the identity to the API as `x-curio-identity`; the API verifies it exactly as before | Mitigate | App team | `800c90a` |
+| Show a sign-in message for API 401 and 403; keep 503 for timeouts, connection errors and API 5XX | Detect | App team | `800c90a` |
+| Unit test that sends the identity across a load balancer hop that drops `x-amzn-oidc-*` headers | Prevent | App team | curio-app #1 |
+| Delivery pipeline: unit tests, one image build from `main`, deploy with automatic rollback on failed health checks, smoke test | Prevent | Platform team | curio-infra #82, #83 |
+| Dashboard with web 5XX and API 4XX side by side | Detect | Platform team | |
+
+### Open
+
+| ID | Action | Type | Owner | Priority | Due |
+|---|---|---|---|---|---|
+| AI-1 | Alarms on web target 5XX and API target 4XX, paging an on-call rotation | Detect | Platform team | High | 2026-12-19 |
+| AI-2 | Safer deploys: a signed-in smoke test that loads a catalog page after each deploy, and canary or linear rollout that rolls back automatically on the AI-1 alarms | Prevent | Platform team | High | 2027-01-15 |
+| AI-3 | Runbook for "web returns 503": roll back to the previous images first, then saved queries for the API's identity failures; working read-only log access for on-call; web logs kept 30 days like the API's | Recover | Platform team | High | 2026-12-22 |
+| AI-4 | Confirm why `x-amzn-oidc-data` didn't arrive across the internal load balancer (AWS Support case or an echo-target experiment), then record the design in an ADR | Learn | Platform team and App team | High | 2026-12-31 |
+| AI-5 | Ship new request checks in report-only mode first: log failures without rejecting, then enforce | Prevent | App team | Medium | 2027-01-15 |
