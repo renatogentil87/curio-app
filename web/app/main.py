@@ -214,6 +214,11 @@ app = FastAPI(
 )
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+# Optional environment label shown in the header (for example "dev", "stage").
+# Set per environment in the task definition, so one image serves every
+# environment. Unset or empty: no label, which is what prod uses.
+templates.env.globals["env_label"] = os.environ.get("ENV_LABEL", "").strip()
 api = httpx.Client(base_url=API_BASE_URL, timeout=httpx.Timeout(timeout=3.0))
 
 def render(request: Request, *, user, selected=None, courses=None, error=None, status_code=200):

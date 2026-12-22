@@ -135,7 +135,7 @@
       </nav>
       {% endblock %}
       <div class="spacer"></div>
-      <span class="env" title="Environment">dev</span>
+      {% if env_label %}<span class="env" title="Environment">{{ env_label }}</span>{% endif %}
       {# Right side of the header. Signed-in pages show the user menu below.
          signed_out.html replaces this block with a "Sign in" button.
 

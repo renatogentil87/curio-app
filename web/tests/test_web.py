@@ -19,6 +19,24 @@ def test_landing_page_is_public_and_lists_subjects(client):
     assert 'action="/logout"' not in r.text
 
 
+def test_no_environment_label_by_default(client):
+    r = client.get("/")
+    assert 'class="env"' not in r.text
+    assert ">dev<" not in r.text
+
+
+def test_environment_label_comes_from_setting(client, monkeypatch):
+    import app.main as main
+
+    monkeypatch.setitem(main.templates.env.globals, "env_label", "stage")
+    r = client.get("/")
+    assert '<span class="env" title="Environment">stage</span>' in r.text
+
+    monkeypatch.setitem(main.templates.env.globals, "env_label", "<b>x</b>")
+    r = client.get("/")
+    assert "<b>x</b>" not in r.text
+
+
 def test_signed_out_page_is_public(client):
     r = client.get("/signed-out")
     assert r.status_code == 200

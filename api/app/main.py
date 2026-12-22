@@ -13,7 +13,9 @@ import os
 import boto3
 from boto3.dynamodb.conditions import Key
 from fastapi import Depends, FastAPI, HTTPException
-
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+from app.db.session import get_session
 from app.identity import current_user
 
 
@@ -84,3 +86,40 @@ def list_courses(category: str, user: dict = Depends(current_user)):
     # An empty list is a valid answer ("no courses in this category"):
     # return [] with 200, never an error.
     return result.get("Items", [])
+
+
+
+# ---------------------------------------------------------------------------
+# My assigned courses (Aurora)
+# ---------------------------------------------------------------------------
+# enrollments.user_id holds the Cognito `sub`, so the caller only ever sees
+# their own rows. The value goes in as a bound parameter (:user_id), never
+# formatted into the SQL string, so it can't be used for SQL injection.
+#
+# Order: overdue first (past due and not completed), then by due date, then
+# courses with no due date last.
+_MY_ENROLLMENTS_SQL = text(
+    """
+    SELECT enrollment_id,
+           course_id,
+           status,
+           assigned_at,
+           due_date,
+           completed_at,
+           (due_date < now() AND completed_at IS NULL) AS overdue
+    FROM enrollments
+    WHERE user_id = :user_id
+    ORDER BY overdue DESC, due_date ASC NULLS LAST
+    """
+)
+
+
+@app.get("/me/enrollments")
+def my_enrollments(
+    user: dict = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    rows = db.execute(_MY_ENROLLMENTS_SQL, {"user_id": user["sub"]}).mappings()
+    # A user with no assignments gets [] with 200, the same rule as /courses.
+    # FastAPI turns the datetime values into ISO 8601 strings in the JSON.
+    return [dict(row) for row in rows]
