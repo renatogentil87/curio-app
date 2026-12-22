@@ -2,4 +2,7 @@
 name = "curio-app"
 version = "0.1.0"
 requires-python = ">=3.9"
-dependencies = []
+dependencies = [
+    "boto3>=1.42.97",
+    "boto3-stubs~=1.42.97",
+]

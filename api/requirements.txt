@@ -13,3 +13,8 @@ boto3==1.35.80
 PyJWT[crypto]==2.15.1
 cryptography==51.0.1
 httpx==0.29.0
+# Database: SQLAlchemy builds the connection pool (app/db/session.py);
+# psycopg2-binary is the Postgres driver it uses ("postgresql+psycopg2").
+# The -binary build ships its own libpq, so the slim image needs no C compiler.
+SQLAlchemy==2.1.10
+psycopg2-binary==2.9.13
