@@ -119,7 +119,22 @@ def my_enrollments(
     user: dict = Depends(current_user),
     db: Session = Depends(get_session),
 ):
-    rows = db.execute(_MY_ENROLLMENTS_SQL, {"user_id": user["sub"]}).mappings()
+    rows = [dict(row) for row in db.execute(_MY_ENROLLMENTS_SQL, {"user_id": user["sub"]}).mappings()]
+
+    # Aurora only knows the course_id. The title and category live in the
+    # DynamoDB catalog, so look each distinct course up once (one Query per
+    # course, the same call GET /courses/{id} makes). A course missing from the
+    # catalog still comes back, with title and category set to None.
+    courses = {}
+    for course_id in {row["course_id"] for row in rows}:
+        items = _catalog.query(KeyConditionExpression=Key("course_id").eq(course_id)).get("Items", [])
+        courses[course_id] = items[0] if items else {}
+
+    for row in rows:
+        course = courses[row["course_id"]]
+        row["title"] = course.get("title")
+        row["category"] = course.get("category")
+
     # A user with no assignments gets [] with 200, the same rule as /courses.
     # FastAPI turns the datetime values into ISO 8601 strings in the JSON.
-    return [dict(row) for row in rows]
+    return rows

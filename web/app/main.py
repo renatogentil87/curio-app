@@ -295,18 +295,56 @@ def index(request: Request):
 TRAINING_TABS = ("assigned", "overdue", "completed")
 
 
+def _as_date(value):
+    """The API sends ISO 8601 timestamps ("2026-12-21T17:05:00+00:00"); the template wants a date."""
+    return date.fromisoformat(value[:10]) if value else None
+
+
+def sort_enrollments(rows: list[dict]) -> dict:
+    """Put each enrollment in one tab: completed if it has completed_at, else
+    overdue if the API flagged it, else assigned. The API already orders rows
+    (overdue first, then by due date), and each tab keeps that order."""
+    trainings = {"assigned": [], "overdue": [], "completed": []}
+    for row in rows:
+        if row.get("completed_at"):
+            tab = "completed"
+        elif row.get("overdue"):
+            tab = "overdue"
+        else:
+            tab = "assigned"
+        trainings[tab].append({
+            "course_id": row["course_id"],
+            # Fall back to the ID if the catalog has no entry, so the card still shows.
+            "title": row.get("title") or row["course_id"],
+            "category": row.get("category"),
+            "due_date": _as_date(row.get("due_date")),
+            "completed_at": _as_date(row.get("completed_at")),
+            "certificate_url": None,  # no certificates yet
+        })
+    return trainings
+
+
 @app.get("/my-trainings", response_class=HTMLResponse)
 def my_trainings(request: Request, tab: str = "assigned", user: dict = Depends(current_user)):
     """The signed-in home page: the learner's Assigned, Overdue and Completed trainings.
 
-    Until the API can read enrollments from Aurora (roadmap step 19), every tab
-    is empty and shows its empty state. Step 19 replaces EMPTY with an API call
-    (GET /me/enrollments, identity forwarded like the other calls) and sorts the
-    results into the three tabs.
+    Calls GET /me/enrollments with the identity forwarded, like the other calls,
+    and sorts the rows into the three tabs. If the API call fails, the page still
+    renders, with empty tabs and an error message.
     """
     if tab not in TRAINING_TABS:
         tab = "assigned"
-    trainings = {"assigned": [], "overdue": [], "completed": []}
+
+    error = None
+    status_code = 200
+    try:
+        res = api.get("/me/enrollments", headers=api_headers(request))
+        res.raise_for_status()
+        trainings = sort_enrollments(res.json())
+    except httpx.HTTPError as e:
+        status_code, error = api_failure(e, "GET /me/enrollments")
+        trainings = {"assigned": [], "overdue": [], "completed": []}
+
     return templates.TemplateResponse(
         request=request,
         name="my_trainings.html",
@@ -316,7 +354,9 @@ def my_trainings(request: Request, tab: str = "assigned", user: dict = Depends(c
             "tab": tab,
             "today": date.today(),
             "trainings": trainings,
+            "error": error,
         },
+        status_code=status_code,
         headers=NO_STORE,
     )
 
