@@ -103,6 +103,12 @@
   </section>
 
   <h2 class="section-title">Your trainings</h2>
+  {% if error %}
+    <div class="alert alert-error" role="alert">
+      <span class="alert-icon" aria-hidden="true">!</span>
+      <div><strong>We couldn't load your trainings.</strong> {{ error }}</div>
+    </div>
+  {% endif %}
   <nav class="tabs" aria-label="Training status">
     {% for key in ["assigned", "overdue", "completed"] %}
       <a class="tab" href="?tab={{ key }}" {% if key == tab %}aria-current="page"{% endif %}>

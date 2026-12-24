@@ -190,9 +190,53 @@ def test_keyword_search_is_shown_but_disabled_until_opensearch(client, signed_in
     assert 'href="/courses?category=Networking"' in r.text
 
 
-def test_my_trainings_makes_no_api_call_yet(client, signed_in, fake_api):
+def test_my_trainings_calls_the_api_with_the_identity(client, signed_in, fake_api):
     client.get("/my-trainings", headers=signed_in())
-    assert fake_api.received == []
+    assert len(fake_api.received) == 1
+    path, identity = fake_api.received[0]
+    assert path == "/me/enrollments"
+    assert identity  # the signed token was forwarded
+
+
+ENROLLMENTS = [
+    {"course_id": "c-net-101", "title": "Networking Fundamentals", "category": "Networking",
+     "status": "assigned", "due_date": "2020-01-01T00:00:00+00:00", "completed_at": None, "overdue": True},
+    {"course_id": "c-sec-101", "title": "Security Basics", "category": "Security",
+     "status": "assigned", "due_date": "2099-01-01T00:00:00+00:00", "completed_at": None, "overdue": False},
+    {"course_id": "c-py-101", "title": "Python for Ops", "category": "Programming",
+     "status": "completed", "due_date": "2020-01-01T00:00:00+00:00",
+     "completed_at": "2019-12-20T00:00:00+00:00", "overdue": False},
+]
+
+
+@pytest.mark.parametrize("tab,shown,hidden", [
+    ("assigned", "Security Basics", "Networking Fundamentals"),
+    ("overdue", "Networking Fundamentals", "Security Basics"),
+    ("completed", "Python for Ops", "Security Basics"),
+])
+def test_enrollments_land_in_the_right_tab(client, signed_in, fake_api, tab, shown, hidden):
+    fake_api.enrollments = ENROLLMENTS
+    r = client.get(f"/my-trainings?tab={tab}", headers=signed_in())
+    assert r.status_code == 200
+    assert shown in r.text and hidden not in r.text
+    # Each tab count shows one.
+    for key in ("assigned", "overdue", "completed"):
+        assert f'<span class="count count-{key}">1</span>' in r.text
+
+
+def test_completed_but_past_due_is_not_overdue(client, signed_in, fake_api):
+    fake_api.enrollments = [ENROLLMENTS[2]]
+    r = client.get("/my-trainings?tab=overdue", headers=signed_in())
+    assert "all caught up" in r.text
+
+
+@pytest.mark.parametrize("mode,status", [("500", 503), ("timeout", 503), ("401", 401)])
+def test_api_failure_still_renders_the_page_with_an_error(client, signed_in, fake_api, mode, status):
+    fake_api.mode = mode
+    r = client.get("/my-trainings", headers=signed_in())
+    assert r.status_code == status
+    assert "We couldn't load your trainings." in r.text
+    assert "Your trainings" in r.text
 
 
 def test_signed_in_header_links_home_to_trainings(client, signed_in):
