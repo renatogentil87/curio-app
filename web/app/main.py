@@ -139,16 +139,13 @@ def verify_alb_identity(token: str | None) -> dict:
     if not sub:
         raise IdentityError("token has no subject")
 
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-
+    # No roles from the token: the ALB builds it from Cognito's user info,
+    # which has no groups. current_user() asks the API, which reads Aurora.
     return {
         "sub": sub,
         "username": claims.get("username"),
         "email": claims.get("email"),
         "name": claims.get("given_name"),
-        "roles": sorted(groups),
     }
 
 
@@ -162,11 +159,28 @@ def current_user(request: Request) -> dict:
     means a misconfiguration or a request that didn't come through the ALB.
     """
     try:
-        return verify_alb_identity(request.headers.get("x-amzn-oidc-data"))
+        user = verify_alb_identity(request.headers.get("x-amzn-oidc-data"))
     except IdentityError as e:
         # Log the reason only. Never the header or claims: they hold personal data.
         log.warning("identity check failed: %s path=%s", e, request.url.path)
         raise HTTPException(status_code=401, detail="Not signed in")
+    user["roles"] = fetch_roles(request)
+    return user
+
+
+def fetch_roles(request: Request) -> list[str] | None:
+    """The signed-in user's roles, from the API's /me (Aurora users.role).
+
+    For display only: the API enforces roles itself. None if the API can't be
+    reached, so the header shows no badge instead of a wrong "no role".
+    """
+    try:
+        res = api.get("/me", headers=api_headers(request))
+        res.raise_for_status()
+        return list(res.json().get("roles", []))
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("role lookup failed: %s", type(e).__name__)
+        return None
 
 
 # Pages that show a user's data must not be stored by the browser, so the

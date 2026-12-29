@@ -158,13 +158,15 @@
                 <strong>{{ display_name }}</strong>
                 {% if user.name and user.email %}<span class="muted">{{ user.email }}</span>{% endif %}
               </div>
+              {% if user.roles is not none %}
               <div class="user-roles" aria-label="Roles">
-                {% for r in user.roles or [] %}
+                {% for r in user.roles %}
                   <span class="badge badge-blue">{{ r }}</span>
                 {% else %}
                   <span class="badge badge-grey">no role</span>
                 {% endfor %}
               </div>
+              {% endif %}
               {# POST, not a link, so another site cannot sign users out with an
                  <img> or a plain link. The /logout route is not written yet. #}
               <form method="post" action="/logout">

@@ -25,6 +25,11 @@ import time
 import httpx
 import jwt
 from fastapi import Depends, HTTPException, Request
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.db.session import get_session
 
 log = logging.getLogger("curio.api.identity")
 
@@ -105,16 +110,14 @@ def verify_alb_identity(token: str | None) -> dict:
     sub = claims.get("sub")
     if not sub:
         raise IdentityError("token has no subject")
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-
+    # No roles here: the ALB builds this token from Cognito's user info, which
+    # has no groups (seen 2026-12-29: an admin got cognito:groups = nothing).
+    # Roles come from Aurora, see user_roles() below.
     return {
         "sub": sub,
         "username": claims.get("username"),
         "email": claims.get("email"),
         "name": claims.get("given_name"),
-        "roles": sorted(groups),
     }
 
 
@@ -133,19 +136,38 @@ def current_user(request: Request) -> dict:
 
 
 # Curio's roles. Must match the Cognito groups Terraform creates
-# (local.roles in curio-infra modules/cognito).
+# (local.roles in curio-infra modules/cognito), which is also what the seed
+# script writes to users.role.
 ROLES = frozenset({"learner", "instructor", "manager", "admin"})
+
+_USER_ROLE_SQL = text("SELECT role FROM users WHERE user_id = :user_id")
+
+
+def user_roles(db: Session, sub: str) -> list[str]:
+    """The caller's roles, from Aurora users.role, looked up by the VERIFIED sub.
+
+    One role per user (users.role is a single value). No users row, or a value
+    that isn't a known role, means no roles. A database error becomes 503, so a
+    lookup failure is never mistaken for "no role".
+    """
+    try:
+        rows = list(db.execute(_USER_ROLE_SQL, {"user_id": sub}).mappings())
+    except SQLAlchemyError:
+        log.exception("role lookup failed user=%s", sub)
+        raise HTTPException(status_code=503, detail="Role lookup unavailable")
+    role = rows[0]["role"] if rows else None
+    return [role] if role in ROLES else []
 
 
 def require_roles(*allowed: str):
-    """FastAPI dependency factory: the verified caller, or 403 without an allowed role.
+    """FastAPI dependency factory: the verified caller with their roles, or 403.
 
     Use it instead of current_user on routes that need a role:
         def route(user: dict = Depends(require_roles("manager", "admin"))): ...
 
     A missing or invalid identity is still 401 (from current_user). A verified
-    user with none of the allowed roles gets 403. Roles come only from the
-    verified token, never from the request.
+    user with none of the allowed roles gets 403. Roles come only from Aurora,
+    looked up by the verified sub, never from the request.
     """
     unknown = set(allowed) - ROLES
     if not allowed or unknown:
@@ -153,10 +175,11 @@ def require_roles(*allowed: str):
         raise ValueError(f"require_roles needs known roles, got {sorted(allowed)}")
     wanted = frozenset(allowed)
 
-    def dependency(user: dict = Depends(current_user)) -> dict:
-        if wanted.isdisjoint(user["roles"]):
+    def dependency(user: dict = Depends(current_user), db: Session = Depends(get_session)) -> dict:
+        roles = user_roles(db, user["sub"])
+        if wanted.isdisjoint(roles):
             log.warning("role check failed: need one of %s user=%s", sorted(wanted), user["sub"])
             raise HTTPException(status_code=403, detail="Not allowed")
-        return user
+        return {**user, "roles": roles}
 
     return dependency
