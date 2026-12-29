@@ -111,7 +111,7 @@ def test_search_shows_courses(client, signed_in):
 
 def test_unknown_category_is_400(client, signed_in, fake_api):
     assert client.get("/courses?category=Cooking", headers=signed_in()).status_code == 400
-    assert fake_api.received == []
+    assert page_calls(fake_api) == []
 
 
 def test_course_page(client, signed_in):
@@ -129,7 +129,7 @@ def test_identity_reaches_the_api_through_the_internal_alb(client, signed_in, fa
     client.get("/courses?category=Networking", headers=headers)
     client.get("/courses/c-net-101", headers=headers)
     token = headers["x-amzn-oidc-data"]
-    assert fake_api.received == [("/courses", token), ("/courses/c-net-101", token)]
+    assert page_calls(fake_api) == [("/courses", token), ("/courses/c-net-101", token)]
 
 
 @pytest.mark.parametrize("path", ["/courses?category=Networking", "/courses/c-net-101"])
@@ -192,8 +192,8 @@ def test_keyword_search_is_shown_but_disabled_until_opensearch(client, signed_in
 
 def test_my_trainings_calls_the_api_with_the_identity(client, signed_in, fake_api):
     client.get("/my-trainings", headers=signed_in())
-    assert len(fake_api.received) == 1
-    path, identity = fake_api.received[0]
+    assert len(page_calls(fake_api)) == 1
+    path, identity = page_calls(fake_api)[0]
     assert path == "/me/enrollments"
     assert identity  # the signed token was forwarded
 
@@ -247,3 +247,30 @@ def test_signed_in_header_links_home_to_trainings(client, signed_in):
 
 def test_public_pages_logo_still_goes_to_landing(client):
     assert '<a class="brand" href="/">' in client.get("/").text
+
+
+# ---------- Header roles: from the API's /me (Aurora), not the token ----------
+
+def page_calls(fake_api):
+    """API calls a page made, without the header's /me role lookup."""
+    return [c for c in fake_api.received if c[0] != "/me"]
+
+
+def test_header_shows_roles_from_the_api(client, signed_in, fake_api):
+    fake_api.roles = ["admin"]
+    r = client.get("/my-trainings", headers=signed_in())
+    assert '<span class="badge badge-blue">admin</span>' in r.text
+    me_calls = [c for c in fake_api.received if c[0] == "/me"]
+    assert len(me_calls) == 1 and me_calls[0][1]  # the signed token was forwarded
+
+
+def test_header_says_no_role_when_the_user_has_none(client, signed_in, fake_api):
+    fake_api.roles = []
+    assert "no role" in client.get("/my-trainings", headers=signed_in()).text
+
+
+def test_header_hides_roles_when_the_api_fails(client, signed_in, fake_api):
+    fake_api.mode = "500"
+    r = client.get("/my-trainings", headers=signed_in())
+    assert "no role" not in r.text
+    assert 'aria-label="Roles"' not in r.text

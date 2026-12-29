@@ -13,12 +13,20 @@ def test_health_needs_no_identity(client):
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_me_returns_only_sub_and_roles(client, auth):
+def test_me_returns_only_sub_and_roles_from_aurora(client, auth):
+    # Roles come from users.role, looked up by the verified sub; token groups are ignored.
+    session = _with_session([{"role": "manager"}])
     r = client.get("/me", headers=auth(claims={
-        "sub": "user-9", "email": "x@example.com", "cognito:groups": ["manager", "learner"],
+        "sub": "user-9", "email": "x@example.com", "cognito:groups": ["admin"],
     }))
     assert r.status_code == 200
-    assert r.json() == {"sub": "user-9", "roles": ["learner", "manager"]}
+    assert r.json() == {"sub": "user-9", "roles": ["manager"]}
+    assert session.params == {"user_id": "user-9"}
+
+
+def test_me_without_a_users_row_has_no_roles(client, auth):
+    _with_session([])
+    assert client.get("/me", headers=auth()).json()["roles"] == []
 
 
 def test_course_by_id(client, auth):
@@ -90,6 +98,7 @@ def test_public_key_is_fetched_once_then_cached(client, auth, monkeypatch):
     calls = []
     original = identity.keys_http.get
     monkeypatch.setattr(identity.keys_http, "get", lambda url: calls.append(url) or original(url))
+    _with_session([])
     client.get("/me", headers=auth())
     client.get("/me", headers=auth())
     assert len(calls) == 1

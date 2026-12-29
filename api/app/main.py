@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.db.session import get_session
-from app.identity import current_user
+from app.identity import current_user, user_roles
 
 
 # `app` is the application object. uvicorn (the web server) looks for it by the
@@ -59,9 +59,10 @@ _catalog = _dynamodb.Table(CATALOG_TABLE)
 # verified identity the request gets 401 before the route runs. /health is the
 # only route without it, so the target group health checks keep working.
 @app.get("/me")
-def me(user: dict = Depends(current_user)):
+def me(user: dict = Depends(current_user), db: Session = Depends(get_session)):
     # Only the stable user ID and the roles. Nothing else about the person.
-    return {"sub": user["sub"], "roles": user["roles"]}
+    # Roles come from Aurora (users.role), not the token.
+    return {"sub": user["sub"], "roles": user_roles(db, user["sub"])}
 
 
 @app.get("/courses/{course_id}")

@@ -41,6 +41,7 @@ class FakeApi:
         self.mode = "ok"        # ok | 401 | 500 | timeout
         self.received = []      # (path, identity header) per call
         self.enrollments = []   # what GET /me/enrollments returns; tests set it
+        self.roles = ["learner"]  # what GET /me returns as roles; tests set it
 
     def __call__(self, request):
         # The fake internal ALB drops x-amzn-oidc-* headers on the way through.
@@ -57,6 +58,8 @@ class FakeApi:
             return httpx.Response(200, json=[COURSE] if request.url.params.get("category") == "Networking" else [])
         if request.url.path == "/courses/c-net-101":
             return httpx.Response(200, json=COURSE)
+        if request.url.path == "/me":
+            return httpx.Response(200, json={"sub": "user-1", "roles": self.roles})
         if request.url.path == "/me/enrollments":
             return httpx.Response(200, json=self.enrollments)
         return httpx.Response(404)
