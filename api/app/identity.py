@@ -24,7 +24,7 @@ import time
 
 import httpx
 import jwt
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 
 log = logging.getLogger("curio.api.identity")
 
@@ -130,3 +130,33 @@ def current_user(request: Request) -> dict:
         # The reason only. Never the token or the claims.
         log.warning("identity check failed: %s path=%s", e, request.url.path)
         raise HTTPException(status_code=401, detail="Not authenticated")
+
+
+# Curio's roles. Must match the Cognito groups Terraform creates
+# (local.roles in curio-infra modules/cognito).
+ROLES = frozenset({"learner", "instructor", "manager", "admin"})
+
+
+def require_roles(*allowed: str):
+    """FastAPI dependency factory: the verified caller, or 403 without an allowed role.
+
+    Use it instead of current_user on routes that need a role:
+        def route(user: dict = Depends(require_roles("manager", "admin"))): ...
+
+    A missing or invalid identity is still 401 (from current_user). A verified
+    user with none of the allowed roles gets 403. Roles come only from the
+    verified token, never from the request.
+    """
+    unknown = set(allowed) - ROLES
+    if not allowed or unknown:
+        # A typo here would lock everyone out of the route, so fail at import time.
+        raise ValueError(f"require_roles needs known roles, got {sorted(allowed)}")
+    wanted = frozenset(allowed)
+
+    def dependency(user: dict = Depends(current_user)) -> dict:
+        if wanted.isdisjoint(user["roles"]):
+            log.warning("role check failed: need one of %s user=%s", sorted(wanted), user["sub"])
+            raise HTTPException(status_code=403, detail="Not allowed")
+        return user
+
+    return dependency
