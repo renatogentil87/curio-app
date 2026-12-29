@@ -8,7 +8,6 @@
 #
 # Run locally:  uvicorn app.main:app --reload --port 8000
 # Then open:    http://localhost:8000/health   and   http://localhost:8000/docs
-from sqlite3 import IntegrityError
 
 from datetime import date, datetime
 
@@ -17,6 +16,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.db.session import get_session
 from app.identity import current_user, user_roles, require_roles
@@ -132,33 +132,33 @@ def my_enrollments(
     # FastAPI turns the datetime values into ISO 8601 strings in the JSON.
     return rows
 
-@app.post("/enrollments")
-def post_enrollments(course_id: str,
-        user: dict =  Depends(require_roles("manager", "admin")), db: Session = Depends(get_session) ):
-    email = user.get("email")
-    course_id = user["course_id"]
-    due_date = user["due_date"]
+@app.post("/enrollments", status_code=201)
+def post_enrollments(
+    body: dict,
+    user: dict = Depends(require_roles("manager", "admin")),
+    db: Session = Depends(get_session),
+):
+    # The learner and the course come from the request body. `user` is the
+    # MANAGER (the caller), only used for assigned_by.
+    email = body.get("email")
+    course_id = body.get("course_id")
+    due_date_text = body.get("due_date")
 
-    if not email or not course_id or not due_date:
+    if not email or not course_id or not due_date_text:
         raise HTTPException(status_code=400, detail="email, course_id and due_date are required")
 
     try:
-        date.fromisoformat(due_date)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="due date is invalid")
+        due_date = date.fromisoformat(due_date_text)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="due_date must be a date like 2027-01-31")
 
-    if due_date < datetime.now():
-        raise HTTPException(status_code=400, detail="due date cannot be less than today's date")
+    if due_date <= date.today():
+        raise HTTPException(status_code=400, detail="due_date must be in the future")
 
-    try:
-        result = _catalog.query(
-            KeyConditionExpression=Key("course_id").eq(course_id)
-        )
-        items = result.get("Items", [])
-        if not items:
-            raise HTTPException(status_code=404, detail="course not found")
-    except:
-        raise HTTPException(status_code=404, detail="course not found")
+    # The course must exist in the DynamoDB catalog.
+    result = _catalog.query(KeyConditionExpression=Key("course_id").eq(course_id))
+    if not result.get("Items", []):
+        raise HTTPException(status_code=400, detail="course not found")
 
     result = db.execute(_FIND_LEARNER_SQL, {"email": email})
 
@@ -178,12 +178,17 @@ def post_enrollments(course_id: str,
             "assigned_by": user["sub"],
             "due_date": due_date,
         })
+        created = dict(result.mappings().first())
         db.commit()
-    except IntegrityError:
+    except IntegrityError as e:
         db.rollback()
-        raise HTTPException(status_code=409, detail="This course is already assigned to that user")
+        # Only the unique (user_id, course_id) constraint means "already
+        # assigned". Any other integrity error (for example a manager with no
+        # users row, so assigned_by breaks its foreign key) is a real error.
+        if "uq_enrollment_user_course" in str(e.orig):
+            raise HTTPException(status_code=409, detail="This course is already assigned to that user")
+        raise
 
-    created = dict(result.mappings().first())
     return created
 
 
