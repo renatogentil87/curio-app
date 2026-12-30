@@ -4,7 +4,7 @@ import re
 import time
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import jwt
@@ -418,3 +418,134 @@ def course_page(request: Request, course_id: str, user: dict = Depends(current_u
         return render_course(request, user=user, error=message, status_code=status)
     return render_course(request, user=user, course=course)
 
+
+# ---------- Assign a course (managers and admins) ----------
+#
+# The API enforces who may assign (require_roles on POST /enrollments). The
+# checks here only decide what to show, and stop obviously wrong requests
+# before they reach the API.
+
+ASSIGN_ROLES = frozenset({"manager", "admin"})
+
+
+def can_assign(user: dict) -> bool | None:
+    """True or False from the user's roles; None if the roles couldn't be looked up."""
+    roles = user.get("roles")
+    if roles is None:
+        return None
+    return not ASSIGN_ROLES.isdisjoint(roles)
+
+
+def same_origin(request: Request) -> bool:
+    """Cross-site request forgery check for form POSTs.
+
+    Browsers send Origin (or at least Referer) on a form POST. It must name
+    this site, which the ALB passes through as the Host header. A POST from
+    another site, or with neither header, is refused.
+    """
+    source = request.headers.get("origin") or request.headers.get("referer")
+    if not source or source == "null":
+        return False
+    return urlsplit(source).netloc == request.headers.get("host")
+
+
+def load_catalog(request: Request) -> list[dict]:
+    """Every course, for the course picker: one GET /courses per category."""
+    courses = []
+    for category in CATEGORIES:
+        res = api.get("/courses", params={"category": category}, headers=api_headers(request))
+        res.raise_for_status()
+        courses.extend(res.json())
+    return sorted(courses, key=lambda c: (c.get("category") or "", c.get("title") or ""))
+
+
+def render_assign(request, *, user, courses=None, form=None, error=None, success=None, status_code=200):
+    return templates.TemplateResponse(
+        request=request,
+        name="assign.html",
+        context={
+            "user": user,
+            "courses": courses or [],
+            "form": form or {},
+            "error": error,
+            "success": success,
+            "min_date": date.today().isoformat(),
+        },
+        status_code=status_code,
+        headers=NO_STORE,
+    )
+
+
+def assign_not_allowed(request, user):
+    """The page for users who can't assign, or None if they can."""
+    allowed = can_assign(user)
+    if allowed is None:
+        return render_assign(request, user=user, status_code=503,
+                             error="We couldn't check your role right now. Please try again.")
+    if not allowed:
+        return render_assign(request, user=user, status_code=403,
+                             error="Only managers and admins can assign courses.")
+    return None
+
+
+@app.get("/assign", response_class=HTMLResponse)
+def assign_page(request: Request, user: dict = Depends(current_user)):
+    refused = assign_not_allowed(request, user)
+    if refused:
+        return refused
+    try:
+        courses = load_catalog(request)
+    except httpx.HTTPError as e:
+        status, message = api_failure(e, "GET /courses for the assign page")
+        return render_assign(request, user=user, error=message, status_code=status)
+    return render_assign(request, user=user, courses=courses)
+
+
+@app.post("/assign", response_class=HTMLResponse)
+async def assign_course(request: Request, user: dict = Depends(current_user)):
+    if not same_origin(request):
+        log.warning("assign: refused a POST without a same-site Origin")
+        return render_assign(request, user=user, status_code=403,
+                             error="This form must be sent from Curio itself.")
+    refused = assign_not_allowed(request, user)
+    if refused:
+        return refused
+
+    fields = parse_qs((await request.body()).decode("utf-8", "replace"))
+    form = {name: fields.get(name, [""])[0].strip() for name in ("email", "course_id", "due_date")}
+
+    try:
+        courses = load_catalog(request)
+    except httpx.HTTPError as e:
+        status, message = api_failure(e, "GET /courses for the assign page")
+        return render_assign(request, user=user, form=form, error=message, status_code=status)
+
+    if not all(form.values()):
+        return render_assign(request, user=user, courses=courses, form=form, status_code=400,
+                             error="Choose a learner, a course and a due date.")
+
+    try:
+        res = api.post("/enrollments", json=form, headers=api_headers(request))
+        res.raise_for_status()
+    except httpx.HTTPStatusError as e:
+        code = e.response.status_code
+        if code in (400, 409):
+            # The API's message is written for people: unknown learner, past
+            # date, already assigned. Show it as is.
+            try:
+                detail = e.response.json().get("detail") or "The assignment was refused."
+            except ValueError:
+                detail = "The assignment was refused."
+            return render_assign(request, user=user, courses=courses, form=form,
+                                 error=str(detail), status_code=code)
+        status, message = api_failure(e, "POST /enrollments")
+        return render_assign(request, user=user, courses=courses, form=form,
+                             error=message, status_code=status)
+    except httpx.HTTPError as e:
+        status, message = api_failure(e, "POST /enrollments")
+        return render_assign(request, user=user, courses=courses, form=form,
+                             error=message, status_code=status)
+
+    title = next((c.get("title") for c in courses if c.get("course_id") == form["course_id"]), form["course_id"])
+    return render_assign(request, user=user, courses=courses,
+                         success=f"Assigned \u201c{title}\u201d to {form['email']}, due {form['due_date']}.")

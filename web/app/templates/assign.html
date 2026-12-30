@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{#
+  assign.html - managers and admins assign a course to a learner.
+
+  Context from the web route:
+    user      the verified user dict (roles from the API's /me)
+    courses   every catalog course: [{"course_id", "title", "category"}, ...]
+    form      the values sent last time, to refill the form after an error
+    error     a message to show, or None
+    success   a confirmation to show, or None
+    min_date  today's date (YYYY-MM-DD), the earliest the date picker offers
+
+  The form is a plain POST to /assign. The API decides whether it is allowed
+  and whether the learner, course and date are valid; this page shows its answer.
+#}
+
+{% block title %}Assign a course - Curio{% endblock %}
+{% block nav_assign %}active{% endblock %}
+
+{% block extra_css %}
+  .panel { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 28px 32px; max-width: 640px; }
+  .panel h1 { margin-bottom: 6px; }
+  .panel p.lead { color: var(--text-muted); margin-bottom: 20px; }
+  .field { display: grid; gap: 6px; margin-bottom: 16px; }
+  .field label { font-weight: 700; }
+  .field input, .field select { min-height: 40px; padding: 0 12px; font: inherit; border: 2px solid #7d8998; border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
+  .field input:focus, .field select:focus { outline: none; border-color: var(--primary); }
+  .field .hint { color: var(--text-muted); font-size: 13px; }
+  .alert-success { background: #f2fcf3; border-color: #29ad32; }
+  .alert-success .alert-icon { color: #037f0c; }
+{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>Assign a course</h1>
+  <p class="lead">The learner sees it under Your trainings, with the due date.</p>
+
+  {% if success %}
+    <div class="alert alert-success" role="status"><span class="alert-icon">✓</span><span>{{ success }}</span></div>
+  {% endif %}
+  {% if error %}
+    <div class="alert alert-error" role="alert"><span class="alert-icon">!</span><span>{{ error }}</span></div>
+  {% endif %}
+
+  {% if courses %}
+  <form method="post" action="/assign">
+    <div class="field">
+      <label for="email">Learner's email</label>
+      <input id="email" name="email" type="email" required autocomplete="off"
+             value="{{ form.email or '' }}" placeholder="learner@example.com">
+    </div>
+
+    <div class="field">
+      <label for="course_id">Course</label>
+      <select id="course_id" name="course_id" required>
+        <option value="">Choose a course</option>
+        {% for c in courses %}
+          <option value="{{ c.course_id }}" {% if form.course_id == c.course_id %}selected{% endif %}>
+            {{ c.title }} ({{ c.category }})
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="due_date">Due date</label>
+      <input id="due_date" name="due_date" type="date" required min="{{ min_date }}"
+             value="{{ form.due_date or '' }}">
+      <span class="hint">Must be after today.</span>
+    </div>
+
+    <button class="btn btn-primary" type="submit">Assign</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

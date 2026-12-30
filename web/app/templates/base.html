@@ -132,6 +132,9 @@
       <nav aria-label="Main">
         <a href="/my-trainings" class="{% block nav_trainings %}{% endblock %}">Your trainings</a>
         <a href="/courses" class="{% block nav_courses %}{% endblock %}">Browse courses</a>
+        {% if user and user.roles and ("manager" in user.roles or "admin" in user.roles) %}
+        <a href="/assign" class="{% block nav_assign %}{% endblock %}">Assign a course</a>
+        {% endif %}
       </nav>
       {% endblock %}
       <div class="spacer"></div>
