@@ -3,6 +3,7 @@
 # - the ALB key endpoint is replaced by a fake that returns a test public key;
 # - the API is replaced by a fake, reached through a fake internal ALB that
 #   drops x-amzn-oidc-* headers (what the real one did on 2026-12-12).
+import json
 import os
 import time
 
@@ -42,6 +43,8 @@ class FakeApi:
         self.received = []      # (path, identity header) per call
         self.enrollments = []   # what GET /me/enrollments returns; tests set it
         self.roles = ["learner"]  # what GET /me returns as roles; tests set it
+        self.assign_answer = (201, {"enrollment_id": 1})  # POST /enrollments status and body
+        self.assigned = []        # JSON bodies POSTed to /enrollments
 
     def __call__(self, request):
         # The fake internal ALB drops x-amzn-oidc-* headers on the way through.
@@ -58,6 +61,10 @@ class FakeApi:
             return httpx.Response(200, json=[COURSE] if request.url.params.get("category") == "Networking" else [])
         if request.url.path == "/courses/c-net-101":
             return httpx.Response(200, json=COURSE)
+        if request.url.path == "/enrollments" and request.method == "POST":
+            self.assigned.append(json.loads(request.content))
+            status, body = self.assign_answer
+            return httpx.Response(status, json=body)
         if request.url.path == "/me":
             return httpx.Response(200, json={"sub": "user-1", "roles": self.roles})
         if request.url.path == "/me/enrollments":

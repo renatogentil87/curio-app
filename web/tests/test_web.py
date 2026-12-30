@@ -274,3 +274,96 @@ def test_header_hides_roles_when_the_api_fails(client, signed_in, fake_api):
     r = client.get("/my-trainings", headers=signed_in())
     assert "no role" not in r.text
     assert 'aria-label="Roles"' not in r.text
+
+
+# ---------- Assign a course (managers and admins) ----------
+
+SAME_SITE = {"origin": "http://testserver"}
+FORM = {"email": "learnera@example.com", "course_id": "c-net-101", "due_date": "2099-01-31"}
+
+
+@pytest.mark.parametrize("role", ["manager", "admin"])
+def test_assign_page_for_managers_and_admins(client, signed_in, fake_api, role):
+    fake_api.roles = [role]
+    r = client.get("/assign", headers=signed_in())
+    assert r.status_code == 200
+    assert 'name="email"' in r.text and 'value="c-net-101"' in r.text  # the form and the course picker
+    assert 'href="/assign"' in r.text                                   # the header link
+
+
+def test_assign_page_is_403_for_learners_and_hides_the_link(client, signed_in, fake_api):
+    fake_api.roles = ["learner"]
+    r = client.get("/assign", headers=signed_in())
+    assert r.status_code == 403
+    assert 'name="email"' not in r.text
+    assert 'href="/assign"' not in client.get("/my-trainings", headers=signed_in()).text
+
+
+def test_assign_page_is_503_when_roles_cant_be_checked(client, signed_in, fake_api):
+    fake_api.mode = "500"
+    assert client.get("/assign", headers=signed_in()).status_code == 503
+
+
+def test_assign_page_needs_sign_in(client):
+    assert client.get("/assign").status_code == 401
+
+
+def test_manager_assigns_a_course(client, signed_in, fake_api):
+    fake_api.roles = ["manager"]
+    headers = signed_in()
+    r = client.post("/assign", data=FORM, headers={**headers, **SAME_SITE})
+    assert r.status_code == 200
+    assert "Assigned" in r.text
+    assert fake_api.assigned == [FORM]
+    calls = [c for c in fake_api.received if c[0] == "/enrollments"]
+    assert calls[0][1] == headers["x-amzn-oidc-data"]  # identity forwarded
+
+
+@pytest.mark.parametrize("origin", [None, "https://evil.example.com", "null"])
+def test_assign_post_from_another_site_is_refused(client, signed_in, fake_api, origin):
+    fake_api.roles = ["manager"]
+    extra = {} if origin is None else {"origin": origin}
+    r = client.post("/assign", data=FORM, headers={**signed_in(), **extra})
+    assert r.status_code == 403
+    assert fake_api.assigned == []
+
+
+def test_assign_post_accepts_a_same_site_referer(client, signed_in, fake_api):
+    fake_api.roles = ["manager"]
+    r = client.post("/assign", data=FORM, headers={**signed_in(), "referer": "http://testserver/assign"})
+    assert r.status_code == 200
+    assert fake_api.assigned == [FORM]
+
+
+def test_learner_cannot_post_an_assignment(client, signed_in, fake_api):
+    fake_api.roles = ["learner"]
+    r = client.post("/assign", data=FORM, headers={**signed_in(), **SAME_SITE})
+    assert r.status_code == 403
+    assert fake_api.assigned == []
+
+
+def test_assign_missing_field_is_400_without_calling_the_api(client, signed_in, fake_api):
+    fake_api.roles = ["manager"]
+    r = client.post("/assign", data={**FORM, "email": ""}, headers={**signed_in(), **SAME_SITE})
+    assert r.status_code == 400
+    assert fake_api.assigned == []
+
+
+@pytest.mark.parametrize("status,detail", [
+    (409, "This course is already assigned to that user"),
+    (400, "No user with that email"),
+])
+def test_assign_shows_the_apis_message(client, signed_in, fake_api, status, detail):
+    fake_api.roles = ["manager"]
+    fake_api.assign_answer = (status, {"detail": detail})
+    r = client.post("/assign", data=FORM, headers={**signed_in(), **SAME_SITE})
+    assert r.status_code == status
+    assert detail in r.text
+    assert 'value="learnera@example.com"' in r.text  # the form is refilled
+
+
+def test_assign_api_failure_is_503(client, signed_in, fake_api):
+    fake_api.roles = ["manager"]
+    fake_api.assign_answer = (500, {})
+    r = client.post("/assign", data=FORM, headers={**signed_in(), **SAME_SITE})
+    assert r.status_code == 503
